@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ESP32 LED Toggle</title>
+  <style>
+    :root { font: 16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Arial; }
+    body { margin: 0; display: grid; place-items: center; min-height: 100svh; background: #0f172a; color: #e2e8f0; }
+    .card { width: min(520px, 92vw); background: #111827; border: 1px solid #1f2937; border-radius: 18px; padding: 22px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+    h1 { margin: 4px 0 14px; font-size: 1.6rem; }
+    .row { display: flex; align-items: center; gap: 10px; margin: 10px 0; flex-wrap: wrap; }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; }
+    .status-dot.online { background: #22c55e; }
+    button { all: unset; background: #2563eb; padding: 12px 18px; border-radius: 14px; font-weight: 600; cursor: pointer; }
+    button[disabled] { opacity: .5; cursor: not-allowed; }
+    code { background: #0b1220; padding: 2px 6px; border-radius: 6px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem; }
+    footer { margin-top: 8px; opacity: .75; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>ESP32 LED Toggle</h1>
+    <div class="row mono">Device: <code id="deviceId"></code></div>
+    <div class="row">LED: <strong id="ledState">—</strong></div>
+    <div class="row"><div id="onlineDot" class="status-dot"></div> <span id="onlineText">offline</span></div>
+    <div class="row"><button id="toggleBtn" disabled>Loading…</button></div>
+    <div class="row mono" id="debug"></div>
+    <footer class="mono">Tip: keep this page open while testing for real-time updates.</footer>
+  </div>
+
+  <script type="module">
+    // === Configure your device ID (must match the ESP32 sketch) ===
+    const DEVICE_ID = "ESP32-1";
+
+    // === Your Firebase web config (from the Firebase Console) ===
+    const firebaseConfig = {
+      apiKey: "AIzaSyCqnF9c_nxrS7UqiFNmCP0yX4A7Cjg9SRI",
+      authDomain: "test-e6dac.firebaseapp.com",
+      databaseURL: "https://test-e6dac-default-rtdb.firebaseio.com",
+      projectId: "test-e6dac",
+      storageBucket: "test-e6dac.firebasestorage.app",
+      messagingSenderId: "564795215843",
+      appId: "1:564795215843:web:eec526888fb99000df1ad6",
+      measurementId: "G-WCSLX1DVWY"
+    };
+
+    // === Firebase v9 modular SDK (CDN) ===
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
+    import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-auth.js";
+    import { getDatabase, ref, onValue, set, update } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-database.js";
+
+    // Init
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+
+    // UI refs
+    const el = {
+      deviceId: document.getElementById("deviceId"),
+      ledState: document.getElementById("ledState"),
+      onlineDot: document.getElementById("onlineDot"),
+      onlineText: document.getElementById("onlineText"),
+      toggleBtn: document.getElementById("toggleBtn"),
+      debug: document.getElementById("debug"),
+    };
+    el.deviceId.textContent = DEVICE_ID;
+
+    function setOnlineUI(isOnline) {
+      el.onlineDot.classList.toggle("online", !!isOnline);
+      el.onlineText.textContent = isOnline ? "online" : "offline";
+    }
+
+    function setLedUI(state) {
+      el.ledState.textContent = state ? "ON" : "OFF";
+      el.toggleBtn.textContent = state ? "Turn OFF" : "Turn ON";
+    }
+
+    // Sign in anonymously (needed for RTDB access per your rules)
+    signInAnonymously(auth).catch(err => {
+      el.debug.textContent = "Auth error: " + err.message;
+    });
+
+    onAuthStateChanged(auth, (user) => {
+      if (!user) return;
+
+      const basePath = `devices/${DEVICE_ID}`;
+      const ledRef = ref(db, `${basePath}/led/state`);
+      const onlineRef = ref(db, `${basePath}/online`);
+      const deviceRef = ref(db, basePath);
+
+      // Ensure LED state exists
+      set(ledRef, false).catch(() => { /* ignore if already set */ });
+
+      // Realtime listeners
+      onValue(ledRef, (snap) => {
+        const val = !!snap.val();
+        setLedUI(val);
+        el.toggleBtn.disabled = false;
+      });
+
+      onValue(onlineRef, (snap) => setOnlineUI(!!snap.val()));
+
+      // Toggle button writes to RTDB
+      el.toggleBtn.addEventListener("click", async () => {
+        el.toggleBtn.disabled = true;
+        try {
+          const current = el.ledState.textContent === "ON";
+          await set(ledRef, !current);
+          await update(deviceRef, { lastSeen: Date.now() });
+        } catch (e) {
+          el.debug.textContent = "Write error: " + e.message;
+        } finally {
+          el.toggleBtn.disabled = false;
+        }
+      });
+
+      // Optional heartbeat to record presence/lastSeen
+      update(deviceRef, { online: true, lastSeen: Date.now() }).catch(()=>{});
+      setInterval(() => update(deviceRef, { lastSeen: Date.now() }).catch(()=>{}), 15000);
+    });
+  </script>
+</body>
+</html>
